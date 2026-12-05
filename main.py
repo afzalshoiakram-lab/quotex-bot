@@ -1,69 +1,94 @@
 import os
 import random
-import logging
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, ContextTypes
-from dotenv import load_dotenv
+from telegram import Update
+from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 
-load_dotenv()
-TOKEN = os.getenv("BOT_TOKEN")
+TOKEN = os.environ.get("BOT_TOKEN")
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+# --- 1. Валютаҳои оддӣ ---
+PAIRS_NORMAL = [
+    "EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD",
+    "EUR/GBP", "USD/CAD", "USD/CHF", "NZD/USD",
+    "EUR/JPY", "GBP/JPY", "AUD/JPY", "EUR/AUD",
+    "GBP/AUD", "EUR/CAD", "AUD/CAD", "GBP/CAD",
+    "EUR/CHF", "GBP/CHF", "AUD/CHF", "CAD/CHF",
+    "CAD/JPY", "CHF/JPY", "EUR/NZD", "GBP/NZD",
+    "AUD/NZD", "NZD/CAD", "NZD/CHF", "NZD/JPY"
+]
+
+# --- 2. Валютаҳои OTC ---
+PAIRS_OTC = [
+    "EUR/USD OTC", "GBP/USD OTC", "USD/JPY OTC",
+    "AUD/USD OTC", "EUR/GBP OTC", "USD/CAD OTC",
+    "USD/CHF OTC", "NZD/USD OTC", "EUR/JPY OTC",
+    "GBP/JPY OTC", "AUD/JPY OTC", "EUR/AUD OTC",
+    "GBP/AUD OTC", "EUR/CAD OTC", "AUD/CAD OTC",
+    "GBP/CAD OTC", "EUR/CHF OTC", "GBP/CHF OTC",
+    "AUD/CHF OTC", "CAD/CHF OTC", "CAD/JPY OTC",
+    "CHF/JPY OTC", "EUR/NZD OTC", "GBP/NZD OTC",
+    "AUD/NZD OTC", "NZD/CAD OTC", "NZD/CHF OTC",
+    "NZD/JPY OTC", "USD/BRL OTC", "USD/INR OTC",
+    "USD/TRY OTC"
+]
+
+# --- Ҳама якҷоя ---
+ALL_PAIRS = PAIRS_NORMAL + PAIRS_OTC
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Bot is alive!")
+    def log_message(self, format, *args):
+        return
 
 def keep_alive():
-    class H(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"Bot is alive")
-        def log_message(self, *a):
-            pass
     port = int(os.environ.get("PORT", 10000))
-    HTTPServer(("0.0.0.0", port), H).serve_forever()
-
-pairs = ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "USD/CAD", "EUR/GBP", "EUR/JPY", "GBP/JPY", "NZD/USD", "USD/CHF", "EUR/AUD", "GBP/AUD", "AUD/JPY", "EUR/CAD", "BTC/USD", "ETH/USD"]
-
-def get_signal(pair, timeframe):
-    direction = random.choice(["UP", "DOWN"])
-    confidence = random.randint(70, 95)
-    time_str = random.choice(["1 MIN", "2 MIN", "5 MIN"])
-    return direction, confidence, time_str
+    server = HTTPServer(("0.0.0.0", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    keyboard = [[InlineKeyboardButton("📊 Get Signal", callback_data="signal")]]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    await update.message.reply_text("👋 Welcome to Quotex Signal Bot!\n\nChoose a pair and timeframe to get a trading signal.", reply_markup=reply_markup)
+    await update.message.reply_text(
+        "👋 Салом! Боти Quotex кор мекунад ✅\n\n"
+        "/signal - Сигнал 📊\n"
+        "/pairs - Ҳамаи валютаҳо 💱\n"
+        "/otc - Фақат OTC 💱\n"
+        "/normal - Фақат оддӣ 💱"
+    )
 
-async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    if query.data == "signal":
-        keyboard = [[InlineKeyboardButton(p, callback_data=f"pair_{p}") for p in pairs[:3]]]
-        for i in range(3, len(pairs), 3):
-            keyboard.append([InlineKeyboardButton(p, callback_data=f"pair_{p}") for p in pairs[i:i+3]])
-        await query.edit_message_text("Select a pair:", reply_markup=InlineKeyboardMarkup(keyboard))
-    elif query.data.startswith("pair_"):
-        pair = query.data.replace("pair_", "")
-        keyboard = [[InlineKeyboardButton("1 MIN", callback_data=f"time_{pair}_1"), InlineKeyboardButton("5 MIN", callback_data=f"time_{pair}_5"), InlineKeyboardButton("15 MIN", callback_data=f"time_{pair}_15")]]
-        await query.edit_message_text(f"Selected: {pair}\nSelect timeframe:", reply_markup=InlineKeyboardMarkup(keyboard))
-    elif query.data.startswith("time_"):
-        parts = query.data.replace("time_", "").rsplit("_", 1)
-        pair, tf = parts[0], parts[1]
-        direction, confidence, time_str = get_signal(pair, tf)
-        emoji = "🟢" if direction == "UP" else "🔴"
-        text = f"📊 *SIGNAL*\n\nPair: {pair}\nTimeframe: {tf} MIN\nDirection: {emoji} {direction}\nConfidence: {confidence}%\nEntry Time: {time_str}\n\n⚠️ Trade at your own risk!"
-        keyboard = [[InlineKeyboardButton("🔄 New Signal", callback_data="signal")]]
-        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(keyboard))
+async def pairs(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = "💱 ҲАМАИ ВАЛЮТАҲО:\n\n" + "\n".join(ALL_PAIRS)
+    await update.message.reply_text(text)
+
+async def otc(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = "💱 OTC:\n\n" + "\n".join(PAIRS_OTC)
+    await update.message.reply_text(text)
+
+async def normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = "💱 Оддӣ:\n\n" + "\n".join(PAIRS_NORMAL)
+    await update.message.reply_text(text)
+
+async def signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    pair = random.choice(ALL_PAIRS)
+    direction = random.choice(["🟢 CALL ⬆️", "🔴 PUT ⬇️"])
+    await update.message.reply_text(
+        f"📊 СИГНАЛ QUOTEX\n\n"
+        f"💱 Пара: {pair}\n"
+        f"📈 Самт: {direction}\n"
+        f"⏰ Вақт: 1 дақиқа"
+    )
 
 def main():
-    threading.Thread(target=keep_alive, daemon=True).start()
+    keep_alive()
     app = ApplicationBuilder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CallbackQueryHandler(button))
-    print("Bot is running...")
+    app.add_handler(CommandHandler("pairs", pairs))
+    app.add_handler(CommandHandler("otc", otc))
+    app.add_handler(CommandHandler("normal", normal))
+    app.add_handler(CommandHandler("signal", signal))
+    print("Bot started...")
     app.run_polling()
 
 if __name__ == "__main__":
